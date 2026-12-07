@@ -6,16 +6,30 @@
 ``assets/eval/questions.csv`` 的「证据文件」列作为 ground truth，
 算出可写进简历的硬指标。整个过程不依赖运行中的服务、内部令牌或外网。
 
-判定口径：一个 citation 命中，当且仅当它所属的文档文件名出现在该题的
-「证据文件」列里（多文档题任一命中即算）。CSV 的粒度是「文件」而不是
-「chunk」，所以 Recall@K 衡量的是「前 K 个引用里能否找到正确文件」。
+判定口径（两套，缺一不可）：
+
+* **any-hit**（`Recall@K`）：一个 citation 命中，当且仅当它所属的文档文件名出现在
+  该题的「证据文件」列里。多文档题**任一**命中即算命中。
+* **all-hit**（`Rall@K`）：多文档题必须**所有**证据文件都进前 K 个引用。
+  单文档题与 any-hit 同值。只报 any-hit 会把「多文档题只答对一半」记成满分
+  （实测 T13 在四种档位下都缺 `06_成员留言摘录.md`，any-hit 仍显示 1.000）。
+
+CSV 的粒度是「文件」而不是「chunk」，所以两者衡量的都是「前 K 个引用里能否找到正确文件」。
+
+另外：17 个切片里有 2 张摘要卡（`kind=summary/rule`），召回时按 `kind=chunk`
+过滤，不参与自由竞争，实际竞争池是 15 条正文切片。
 
 用法::
 
     python tests/eval/retrieval_metrics.py
     python tests/eval/retrieval_metrics.py --k 1 3 5 10
-    python tests/eval/retrieval_metrics.py --modes all
+    python tests/eval/retrieval_metrics.py --modes all --k 1 3 5
+    python tests/eval/retrieval_metrics.py --modes all --k 1 3 5 --strict-all
     python tests/eval/retrieval_metrics.py --modes dense bm25 rrf hybrid --json out.json
+
+`--strict-all` 是回归闸门：多文档题只要有任一证据文件没进 top-k 就以非 0 退出。
+表格本身永远同时打印 any-hit 与 all-hit 两列 —— 否则漏掉这个 flag 时，
+all-hit 数字会被静默跳过。
 
 默认使用 mock provider（确定性哈希向量 + 词法重排），完全离线；
 要跑真实模型，先在 ``backend/.env`` 配好 ``AI_PROVIDER=real`` 等变量再执行。
@@ -166,7 +180,13 @@ def _is_hit(filename: str, files: list[str]) -> bool:
 
 
 def evaluate_one(question: str, files: list[str], k: int, mode: str) -> dict:
-    """返回该题的 rank（第一个正确答案的名次，1-based；未命中为 0）。"""
+    """返回该题的 rank（第一个正确答案的名次，1-based；未命中为 0）。
+
+    同时记录**每个证据文件**首次出现的名次（`file_ranks`）。多文档题的
+    all-hit 口径靠它逐 k 计算：只有所有证据文件都进前 k 才算命中。
+    只记一个 `rank` 做不到这一点 —— 它记的是「最早命中」的名次，
+    多文档题只答对一半时 any-hit 仍是满分。
+    """
     from app.schemas.models import RetrieveRequest
     from app.services import ingest
 
@@ -177,21 +197,34 @@ def evaluate_one(question: str, files: list[str], k: int, mode: str) -> dict:
     )
     first_hit = 0
     hit_files = []
+    file_ranks = {expected: 0 for expected in files}
     for index, citation in enumerate(result.citations, start=1):
         filename = citation_file(citation)
         if _is_hit(filename, files):
             if first_hit == 0:
                 first_hit = index
             hit_files.append(filename)
+        for expected in files:
+            if file_ranks[expected] == 0 and _is_hit(filename, [expected]):
+                file_ranks[expected] = index
     return {
         "rank": first_hit,
         "returned": len(result.citations),
         "hit_files": hit_files[:3],
+        "file_ranks": file_ranks,
     }
 
 
 def dcg(relevances: list[int], k: int) -> float:
     return sum(r / math.log2(i + 2) for i, r in enumerate(relevances[:k]))
+
+
+def _all_hit(record: dict, k: int) -> bool:
+    """多文档题是否所有证据文件都进了前 k。单文档题退化为 any-hit。"""
+    ranks = record.get("file_ranks") or {}
+    if not ranks:
+        return False
+    return all(0 < rank <= k for rank in ranks.values())
 
 
 def summarize(records: list[dict], ks: list[int]) -> dict:
@@ -202,6 +235,10 @@ def summarize(records: list[dict], ks: list[int]) -> dict:
     for k in ks:
         hit = sum(1 for r in records if 0 < r["rank"] <= k)
         out[f"Recall@{k}"] = round(hit / total, 4)
+        # all-hit：多文档题的每个证据文件都要进前 k。只报 any-hit 会把
+        # 「多文档题只答对一半」记成满分（实测 T13 四种档位都缺一份证据文件）。
+        strict = sum(1 for r in records if _all_hit(r, k))
+        out[f"Rall@{k}"] = round(strict / total, 4)
         ndcg = 0.0
         for record in records:
             relevances = [1 if record["rank"] == i + 1 else 0 for i in range(k)]
@@ -239,6 +276,11 @@ def main() -> int:
     parser.add_argument("--chunk-size", type=int, default=180)
     parser.add_argument("--overlap", type=int, default=30)
     parser.add_argument("--json", help="把逐题明细写到这个路径")
+    parser.add_argument(
+        "--strict-all",
+        action="store_true",
+        help="回归闸门：多文档题有任一证据文件没进 top-k 就以非 0 退出",
+    )
     args = parser.parse_args()
 
     questions = load_questions(Path(args.csv))
@@ -270,13 +312,26 @@ def main() -> int:
                         record = evaluate_one(question["question"], question["files"], max_k, mode)
                     except Exception as exc:  # noqa: BLE001 - 单题失败不应中断整档评测
                         print(f"  [{question['code']}] 调用失败: {exc}")
-                        record = {"rank": 0, "returned": 0, "hit_files": []}
+                        record = {
+                            "rank": 0,
+                            "returned": 0,
+                            "hit_files": [],
+                            "file_ranks": {expected: 0 for expected in question["files"]},
+                        }
                     record.update(question)
                     records.append(record)
                     mark = "[HIT]" if 0 < record["rank"] <= max_k else "[MISS]"
+                    # 多文档题额外标出「只答对一半」：any-hit 是 HIT，all-hit 不是。
+                    strict_marks = ""
+                    if len(question["files"]) > 1:
+                        missing = [
+                            name for name, rank in record["file_ranks"].items()
+                            if not 0 < rank <= max_k
+                        ]
+                        strict_marks = "  [ALL-HIT]" if not missing else f"  [PARTIAL 缺 {','.join(missing)}]"
                     print(
                         f"  {mark} [{question['code']}] rank={record['rank'] or '-'} "
-                        f"expect={','.join(question['files'])[:40]}"
+                        f"expect={','.join(question['files'])[:40]}{strict_marks}"
                     )
 
                 summary = summarize(records, args.k)
@@ -285,22 +340,41 @@ def main() -> int:
                 print()
 
             if len(modes) > 1:
-                print("=" * 62)
-                print(f"{'档位':<16}" + "".join(f"{f'R@{k}':>9}" for k in args.k) + f"{'MRR':>9}{'Miss':>7}")
-                print("-" * 62)
+                print("=" * 78)
+                header = f"{'档位':<14}"
+                header += "".join(f"{f'R@{k}':>8}" for k in args.k)
+                header += "".join(f"{f'Rall@{k}':>9}" for k in args.k)
+                header += f"{'MRR':>8}{'Miss':>6}"
+                print(header)
+                print("-" * 78)
                 for mode in modes:
                     summary = all_report[mode]["summary"]
-                    line = f"{mode:<16}"
-                    line += "".join(f"{summary.get(f'Recall@{k}', 0):>9.3f}" for k in args.k)
-                    line += f"{summary.get('MRR', 0):>9.3f}{summary.get('Miss', 0):>7}"
+                    line = f"{mode:<14}"
+                    line += "".join(f"{summary.get(f'Recall@{k}', 0):>8.3f}" for k in args.k)
+                    line += "".join(f"{summary.get(f'Rall@{k}', 0):>9.3f}" for k in args.k)
+                    line += f"{summary.get('MRR', 0):>8.3f}{summary.get('Miss', 0):>6}"
                     print(line)
-                print("=" * 62)
+                print("=" * 78)
+                print("R@k = any-hit（任一证据文件命中）；Rall@k = all-hit（多文档题需全部命中）")
 
             if args.json:
                 Path(args.json).write_text(
                     json.dumps(all_report, ensure_ascii=False, indent=2), encoding="utf-8"
                 )
                 print(f"\n逐题明细已写入 {args.json}")
+
+            # 闸门放在最后：先把表打印完，再决定退出码 —— 否则 CI 上看不到到底是哪题掉的。
+            if args.strict_all:
+                failures = []
+                for mode in modes:
+                    for record in all_report[mode]["records"]:
+                        if not _all_hit(record, max_k):
+                            failures.append(f"{mode}/{record['code']}")
+                if failures:
+                    print(f"\n[FAIL] strict all-hit：{len(failures)} 个档位/题未全部命中 -> "
+                          + ", ".join(failures))
+                    return 1
+                print("\n[OK] strict all-hit：所有多文档题的全部证据文件均进入 top-%d" % max_k)
         finally:
             state.close()
             ingest.runtime.reset()
