@@ -21,7 +21,7 @@ Milvus 没有「忘记密码」的自助入口，锁死后只能进容器改配�
     python scripts/setup_milvus_auth.py --set-password --old-password Milvus
     python scripts/setup_milvus_auth.py --verify
 
-凭证来源（按优先级）：命令行 > 环境变量 > deploy/local-mysql.env。
+凭证来源（按优先级）：命令行 > 环境变量 > infra/milvus/.env。
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ENV_FILE = ROOT / "deploy" / "local-mysql.env"
+ENV_FILE = ROOT / "infra" / "milvus" / ".env"
 
 DEFAULT_USER = "root"
 DEFAULT_URI = os.environ.get("MILVUS_URI", "http://127.0.0.1:19530")
@@ -65,7 +65,7 @@ def resolve(cli_value: str | None, env_key: str, default: str | None = None) -> 
     if default is not None:
         return default
     raise SystemExit(
-        f"找不到 {env_key}：请在 deploy/local-mysql.env 里加一行\n"
+        f"找不到 {env_key}：请在 infra/milvus/.env 里加一行\n"
         f"    {env_key}=你的值\n"
         f"或用命令行参数传入。"
     )
@@ -103,7 +103,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 
     print(f"URI: {args.uri}   user: {user}\n")
     for label, candidate in [
-        (f"目标密码（来自 local-mysql.env）", target),
+        (f"目标密码（来自 infra/milvus/.env）", target),
         (f"镜像默认密码 {FACTORY_PASSWORD!r}", FACTORY_PASSWORD),
         ("空密码", ""),
     ]:
@@ -140,7 +140,7 @@ def cmd_set_password(args: argparse.Namespace) -> int:
             "\n      两种可能：\n"
             f"        a) 密码已经被改过 —— 用 --old-password 指定当前真实密码；\n"
             f"        b) 鉴权已开启且当前密码不是 {old_password!r} —— 进容器把\n"
-            "           deploy/milvus/user.yaml 的 authorizationEnabled 改回 false，等约 10 秒热加载后重试。\n"
+            "           infra/milvus/user.yaml 的 authorizationEnabled 改回 false，等约 10 秒热加载后重试。\n"
             "      不确定现状时先跑：python scripts/setup_milvus_auth.py --status"
         )
         return 1
@@ -165,7 +165,7 @@ def cmd_set_password(args: argparse.Namespace) -> int:
     print(f"      [OK] 新密码可用，集合 {detail}")
 
     print(
-        "\n下一步：确认 deploy/milvus/user.yaml 里 common.security.authorizationEnabled 为 true。\n"
+        "\n下一步：确认 infra/milvus/user.yaml 里 common.security.authorizationEnabled 为 true。\n"
         "它是热加载的，改完等约 10 秒即可，不必重启容器。\n"
         "然后跑：python scripts/setup_milvus_auth.py --verify"
     )

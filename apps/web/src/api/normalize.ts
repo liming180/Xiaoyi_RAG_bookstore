@@ -12,7 +12,7 @@ import type {
 /**
  * 契约归一化层。
  *
- * 契约源头是 docs/api/openapi-public.yaml（`npm run gen:api` 生成 api.generated.ts）。
+ * 契约源头是 contracts/api/openapi-public.yaml（`npm run gen:api` 生成 api.generated.ts）。
  * 归一化仍保留，是因为历史 mock/种子数据与线上偶发的 snake_case（chunk_id / doc_title /
  * heading_path）需要统一成 camelCase 的视图模型：
  *   - 规格 §7.5：{ ref: "D02-C001", docTitle, headingPath, chunk, start, end, score, stage }

@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, vi } from 'vitest';
 import { config } from '@vue/test-utils';
+import { Blob as NodeBlob, File as NodeFile } from 'node:buffer';
 import { server } from '@/mocks/node';
 
 /* ------------------------------------------------ jsdom 缺失的浏览器 API */
@@ -147,10 +148,63 @@ Object.defineProperty(anchorProto, 'click', {
   },
 });
 
+/* --------------------------------------- Node 24 + jsdom 的 undici 兼容补丁 */
+
+/**
+ * Node 24 的 undici 只接受同 realm 的 AbortSignal。jsdom 会替换全局
+ * AbortController/AbortSignal，导致 MSW 的 fetch 代理在 `new Request(...)`
+ * 时抛 `Expected signal to be an instance of AbortSignal`。
+ *
+ * 这里只在 signal 与 undici 不兼容时把它摘掉；`streamChat` 自身还有
+ * `reader.cancel()` + 显式 abort promise 的兜底，测试里的「停止生成」仍然有效。
+ * 真实浏览器不受影响。
+ */
+function installFetchSignalShim(): void {
+  const baseFetch = globalThis.fetch;
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+    let safeInit = init;
+    if (safeInit?.signal) {
+      try {
+        new Request('http://localhost/', { signal: safeInit.signal });
+      } catch {
+        safeInit = { ...safeInit, signal: undefined };
+      }
+    }
+    return baseFetch(input, safeInit);
+  }) as typeof fetch;
+}
+
+/**
+ * jsdom 的 File / Blob 与 Node 内置 undici 不是同一实现。MSW 解析 multipart
+ * 时会用全局 File 构造文件，再用 undici 的 webidl.is.File 校验，跨实现会直接
+ * 断言失败。测试环境统一换成 Node `node:buffer` 的原生构造器；浏览器无影响。
+ */
+function installNativeFileBlob(): void {
+  for (const [name, ctor] of [
+    ['File', NodeFile],
+    ['Blob', NodeBlob],
+  ] as const) {
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      writable: true,
+      value: ctor,
+    });
+    if (typeof window !== 'undefined' && (window as unknown) !== globalThis) {
+      Object.defineProperty(window, name, {
+        configurable: true,
+        writable: true,
+        value: ctor,
+      });
+    }
+  }
+}
+
 /* ------------------------------------------------------------ MSW 生命周期 */
 
-beforeAll(() => {
+beforeAll(async () => {
   server.listen({ onUnhandledRequest: 'error' });
+  installFetchSignalShim();
+  installNativeFileBlob();
 });
 
 afterEach(() => {

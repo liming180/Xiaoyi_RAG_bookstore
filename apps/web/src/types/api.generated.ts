@@ -1,6 +1,6 @@
 /* eslint-disable */
 /**
- * 本文件由 scripts/gen-api-types.mjs 从 docs/api/openapi-public.yaml 自动生成。
+ * 本文件由 scripts/gen-api-types.mjs 从 contracts/api/openapi-public.yaml 自动生成。
  * 请勿手改：契约变更请改 YAML 后重跑 npm run gen:api。
  */
 /**
@@ -9,6 +9,26 @@
  */
 
 export interface paths {
+    "/api/v1/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 健康探针
+         * @description 进程存活即返回 `UP`，不需要认证，也不访问数据库。
+         */
+        get: operations["health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login": {
         parameters: {
             query?: never;
@@ -39,135 +59,6 @@ export interface paths {
         };
         /** 取当前登录用户 */
         get: operations["getProfile"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/users": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 用户分页列表
-         * @description 默认只返回未软删（`deleted=false`）的账号。`keyword` 对 username 做前缀匹配、
-         *     对 displayName 做包含匹配。管理员行恒在首位（按 createdAt 升序）。
-         *     非管理员调用返回 HTTP 403 / `40101`（不会触发前端登出）。
-         */
-        get: operations["adminListUsers"];
-        put?: never;
-        /**
-         * 新建用户
-         * @description 只能创建普通用户（role 恒为 `USER`）。请求体**不接受 `role` 字段**：
-         *     传了就是 40001，这是「全系统只有一个管理员」的第二道闸。
-         *
-         *     `password` 长度按 **UTF-8 字节** 校验 12–72（中文 1 字按 3 字节计）。
-         *     `username` 唯一性包含软删行：软删行的名字仍然占着唯一键。
-         */
-        post: operations["adminCreateUser"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/users/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * 编辑用户显示名
-         * @description 只改显示名，不含密码（改密码走 `PUT /admin/users/{id}/password`）。
-         *     对管理员自己（id = 当前 ADMIN 的 id）返回 40906 —— 唯一管理员不能改自己。
-         */
-        put: operations["adminUpdateUser"];
-        post?: never;
-        /**
-         * 删除用户（软删）
-         * @description 软删：`deleted=1`，该账号立即无法登录，历史会话与资料保留（归属关系不变）。
-         *     对管理员自己返回 40906。
-         */
-        delete: operations["adminDeleteUser"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/users/{id}/password": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * 重置用户密码
-         * @description 管理员直接设置新密码（不需要旧密码）。独立端点是为了单独留审计痕迹：
-         *     `audit_log` 里记 `admin.user.reset-password`，且只记「已变更」不记值。
-         *     对管理员自己返回 40906。
-         */
-        put: operations["adminResetUserPassword"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/audit-logs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 审计日志分页查询（只读）
-         * @description 管理端操作账本：谁在什么时候对哪个账号做了什么。按 `id` 倒序（最新在前）。
-         *
-         *     三个过滤条件都精确/包含匹配，互不耦合，可任意组合：
-         *     - `action` 精确匹配动作名（如 `admin.user.create`）；
-         *     - `operatorId` 精确匹配操作者 id；
-         *     - `keyword` 对 `target` 做包含匹配（如 `user:7` 查某账号的全部操作史）。
-         *
-         *     `operatorName` 由服务端联表解析；操作者已不存在时为 `null`（前端显示占位而不是报错）。
-         *     `detailJson` 是**写入当时**的快照原文，不做二次解释。
-         *
-         *     非管理员调用返回 HTTP 403 / `40101`。本接口没有任何写操作。
-         */
-        get: operations["adminListAuditLogs"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/audit-logs/actions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * 出现过的动作名（筛选下拉用）
-         * @description 返回库里实际出现过的 `action` 去重排序列表。前端用它渲染筛选下拉，
-         *     而不是在页面里硬编码一份——新增业务动作时下拉自动出现，不会因为页面漏写一项而漏筛。
-         */
-        get: operations["adminListAuditActions"];
         put?: never;
         post?: never;
         delete?: never;
@@ -396,7 +287,7 @@ export interface paths {
          *
          *     - 有资料处于 `UPLOADING` / `PARSING` / `FAILED`，或任一资料 `NEEDS_REBUILD` → `needs_rebuild`
          *     - manifest 的 `chunkSize`/`overlap` 与最近一次成功任务不一致 → `needs_rebuild`
-         *     - Python `/internal/v1/index/status` 不可达 → `unavailable`
+         *     - 后端索引状态读取失败 → `unavailable`
          *     - 其余 → `ready`
          *
          *     `unavailable` 是**成功响应**（HTTP 200），不是 503。
@@ -463,12 +354,115 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * T01–T13 题库
+         * 启用中的题库
          * @description 返回数组；兼容 `{items: [...]}`（`EvalQuestionList`）。
          */
         get: operations["listEvalQuestions"];
         put?: never;
+        /**
+         * 新增题目
+         * @description `code` 留空时自动分配下一个 T 编号；题号重复 → 40001。
+         */
+        post: operations["createEvalQuestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/eval/questions/all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 全部题库（含停用）
+         * @description 管理视图使用；返回数组，结构与 `GET /eval/questions` 相同。
+         */
+        get: operations["listAllEvalQuestions"];
+        put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/eval/questions/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新题目 */
+        put: operations["updateEvalQuestion"];
+        post?: never;
+        /**
+         * 删除题目
+         * @description 内置种子题不可删除，只能停用；删除种子题 → 40001。
+         */
+        delete: operations["deleteEvalQuestion"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/eval/questions/{code}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启用 / 停用题目 */
+        post: operations["setEvalQuestionEnabled"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/eval/questions/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 导出题库 CSV
+         * @description 直接返回带 BOM 的 UTF-8 CSV，不套统一信封。
+         */
+        get: operations["exportEvalQuestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/eval/questions/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 导入题库 CSV
+         * @description 请求体是 JSON `{csv: "..."}`。逐行导入，单行失败只记入 `errors`，
+         *     不中断整批；已存在的题号计入 `skipped`。
+         */
+        post: operations["importEvalQuestions"];
         delete?: never;
         options?: never;
         head?: never;
@@ -689,19 +683,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 用户分页列表
+         * @description 仅 ADMIN。默认不返回已软删用户；`includeDeleted=true` 时一并返回。
+         */
+        get: operations["adminListUsers"];
+        put?: never;
+        /**
+         * 新建普通用户
+         * @description 服务端强制 `role=USER`，该接口无法创建第二个管理员。
+         */
+        post: operations["adminCreateUser"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 更新用户显示名 */
+        put: operations["adminUpdateUser"];
+        post?: never;
+        /**
+         * 软删除用户
+         * @description 删除后立即不能登录；管理员账号不可删除。
+         */
+        delete: operations["adminDeleteUser"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** 重置用户密码 */
+        put: operations["adminResetUserPassword"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 审计日志分页
+         * @description 按 id 倒序（最新在前）；三个过滤条件可组合。
+         */
+        get: operations["adminListAuditLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/audit-logs/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 出现过的审计动作名 */
+        get: operations["adminListAuditActions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
          * ResultEnvelope
-         * @description 统一响应信封，与 `docs/api/envelope.schema.json` 同构。
+         * @description 统一响应信封，与 `contracts/api/envelope.schema.json` 同构。
          *     此处不声明 `additionalProperties: false`，因为它被 `Result*` 用 `allOf` 组合
          *     （JSON Schema 里 `additionalProperties: false` 在 `allOf` 分支中会误伤兄弟分支的
          *     `data` 属性）。独立校验请用那份 JSON Schema。
          */
         Envelope: {
-            /** @description 业务码。0 成功；非 0 失败，取值见 `docs/api/error-codes.md`。 */
+            /** @description 业务码。0 成功；非 0 失败，取值见 `contracts/api/error-codes.md`。 */
             code: number;
             /** @description 人类可读提示。成功固定 `success`。 */
             message: string;
@@ -724,6 +817,15 @@ export interface components {
         ResultUserInfo: components["schemas"]["Envelope"] & {
             data: components["schemas"]["UserInfo"];
         };
+        ResultHealth: components["schemas"]["Envelope"] & {
+            data: components["schemas"]["Health"];
+        };
+        ResultEvalQuestion: components["schemas"]["Envelope"] & {
+            data: components["schemas"]["EvalQuestion"];
+        };
+        ResultQuestionImportResult: components["schemas"]["Envelope"] & {
+            data: components["schemas"]["QuestionImportResult"];
+        };
         ResultAdminUserItem: components["schemas"]["Envelope"] & {
             data: components["schemas"]["AdminUserItem"];
         };
@@ -733,7 +835,6 @@ export interface components {
         ResultAdminAuditPage: components["schemas"]["Envelope"] & {
             data: components["schemas"]["AdminAuditPage"];
         };
-        /** @description 成功信封，`data` 为字符串数组（动作名列表等简单枚举）。 */
         ResultStringList: components["schemas"]["Envelope"] & {
             data: string[];
         };
@@ -796,86 +897,22 @@ export interface components {
          *     前端一律 `String(id)` 后拼 URL，两种都能跑；契约放宽以免锁死实现。
          */
         EntityId: string | number;
+        Health: {
+            /** @enum {string} */
+            status: "UP";
+        };
+        /**
+         * @description ADMIN 全系统只有一个；其余账号均为 USER。
+         * @enum {string}
+         */
+        UserRole: "ADMIN" | "USER";
         UserInfo: {
             /** @description 用户主键 */
             id: number;
             username: string;
-            /** @description 展示名；未设置时回退为 username。`demo` 映射为「演示用户」 */
+            /** @description 展示名；`demo` 映射为「演示用户」 */
             displayName: string;
-            /**
-             * @description 角色。`ADMIN` 全系统唯一（管理端账号），决定登录后落管理端还是用户端。
-             *     取值由服务端给出，前端只读。
-             * @enum {string}
-             */
-            role: "ADMIN" | "USER";
-        };
-        /** @description 管理端用户行。**不含任何密码字段**（哈希永不出接口）。 */
-        AdminUserItem: {
-            id: number;
-            username: string;
-            /** @description NULL 时前端回退显示 username */
-            displayName: string | null;
-            /**
-             * @description 只读。创建接口无法产生第二个 ADMIN
-             * @enum {string}
-             */
-            role: "ADMIN" | "USER";
-            /** @description 软删标记。软删账号不能登录，默认不出现在列表 */
-            deleted: boolean;
-            /** @description 创建时间（Unix 秒） */
-            createdAt: number;
-        };
-        AdminUserPage: {
-            items: components["schemas"]["AdminUserItem"][];
-            /** @description 过滤后的总条数 */
-            total: number;
-            /** @description 当前页（从 1 开始） */
-            page: number;
-            /** @description 每页条数（最多 100） */
-            size: number;
-        };
-        /**
-         * @description 新建用户。**没有 `role` 字段**：多传一个 `role` 就是 40001 ——
-         *     这是「全系统只有一个管理员」的接口层保证。
-         */
-        AdminUserCreateRequest: {
-            /** @description 登录名。唯一性包含软删行，创建后不可修改 */
-            username: string;
-            /** @description 12–72 个 UTF-8 字节（中文 1 字按 3 字节计） */
-            password: string;
-            /** @description 可省略；空串等价于不设置（列表回退显示 username） */
-            displayName?: string | null;
-        };
-        /** @description 只改显示名。改密码走 /admin/users/{id}/password */
-        AdminUserUpdateRequest: {
-            /** @description 空串表示清空 → 存 NULL，列表回退显示 username */
-            displayName: string | null;
-        };
-        AdminUserPasswordRequest: {
-            /** @description 12–72 个 UTF-8 字节。不要求旧密码（管理员重置他人密码的场景没有旧密码） */
-            newPassword: string;
-        };
-        /** @description 审计日志行。只读；`detailJson` 是写入当时的快照原文。 */
-        AdminAuditItem: {
-            id: number;
-            /** @description 操作者 id；历史行可能为 null */
-            operatorId: number | null;
-            /** @description 操作者 username（服务端联表解析）；账号不存在时为 null */
-            operatorName: string | null;
-            /** @description 动作名，如 admin.user.create / admin.user.reset-password */
-            action: string;
-            /** @description 操作对象，如 user:7 */
-            target: string | null;
-            /** @description 详情 JSON 原文。**不含任何密码明文或哈希**，密码类字段只记 "changed" */
-            detailJson: string | null;
-            /** @description 发生时间（Unix 秒） */
-            createdAt: number;
-        };
-        AdminAuditPage: {
-            items: components["schemas"]["AdminAuditItem"][];
-            total: number;
-            page: number;
-            size: number;
+            role: components["schemas"]["UserRole"];
         };
         LoginRequest: {
             username: string;
@@ -995,7 +1032,7 @@ export interface components {
             items: components["schemas"]["Message"][];
         };
         /**
-         * @description rag 检索增强 / direct 直答 / both 双栏对照（由 Python 一次完成）
+         * @description rag 检索增强 / direct 直答 / both 双栏对照
          * @enum {string}
          */
         AnswerMode: "rag" | "direct" | "both";
@@ -1029,7 +1066,7 @@ export interface components {
                 [key: string]: number;
             } | null;
             elapsedMs: number;
-            /** @description true = Python 不可达，已降级为 direct，HTTP 仍 200 */
+            /** @description true = 生成服务不可用，已降级为 direct，HTTP 仍 200 */
             degraded: boolean;
             suggestions: string[];
             directMessageId?: components["schemas"]["EntityId"];
@@ -1113,7 +1150,7 @@ export interface components {
         IndexTaskStatus: "PENDING" | "RUNNING" | "SUCCEEDED" | "FAILED";
         /** @enum {string} */
         IndexTaskStage: "parsing" | "splitting" | "embedding" | "summarizing" | "done";
-        /** @description 公开任务视图不暴露内部 submission_key、generation 或 X-User-Id。 */
+        /** @description 公开任务视图只暴露任务自身的进度字段。 */
         IndexTask: {
             id: components["schemas"]["EntityId"];
             status: components["schemas"]["IndexTaskStatus"];
@@ -1165,6 +1202,38 @@ export interface components {
             keywords: string;
             /** @description 证据文件名 */
             evidence: string;
+            /** @description 停用的题不参与批量评测 */
+            enabled: boolean;
+            /**
+             * @description seed 内置题不可删除，只能停用
+             * @enum {string}
+             */
+            source: "seed" | "manual" | "import";
+        };
+        EvalQuestionRequest: {
+            /** @description 题号；留空自动分配 */
+            code?: string;
+            /**
+             * @default single
+             * @enum {string}
+             */
+            type: "single" | "cross" | "out";
+            question: string;
+            /** @description 判分关键词，语法同 EvalQuestion.keywords */
+            keywords?: string;
+            evidence?: string;
+        };
+        QuestionEnabledRequest: {
+            enabled: boolean;
+        };
+        QuestionImportRequest: {
+            /** @description CSV 全文，列名兼容中英文表头 */
+            csv: string;
+        };
+        QuestionImportResult: {
+            created: number;
+            skipped: number;
+            errors: string[];
         };
         /** @description 列表双形状：裸数组（后端默认）或 `{items}`。 */
         EvalQuestionList: components["schemas"]["EvalQuestion"][] | {
@@ -1337,6 +1406,55 @@ export interface components {
             questionIds?: string[];
             axes: components["schemas"]["ExperimentAxis"];
         };
+        AdminUserItem: {
+            id: number;
+            username: string;
+            /** @description 展示名；为空时后端回退为 username */
+            displayName: string;
+            role: components["schemas"]["UserRole"];
+            /** @description 软删除标记 */
+            deleted: boolean;
+            /** @description Unix 时间戳，单位秒 */
+            createdAt: number;
+        };
+        AdminUserPage: {
+            items: components["schemas"]["AdminUserItem"][];
+            total: number;
+            page: number;
+            size: number;
+        };
+        AdminUserCreateRequest: {
+            username: string;
+            password: string;
+            displayName?: string;
+        };
+        AdminUserUpdateRequest: {
+            displayName: string;
+        };
+        AdminUserPasswordRequest: {
+            newPassword: string;
+        };
+        AdminAuditItem: {
+            id: number;
+            /** @description 操作者 id；历史行可能为 null */
+            operatorId: number | null;
+            /** @description 操作者 username；账号不存在时为 null */
+            operatorName: string | null;
+            /** @description 动作名，如 admin.user.create */
+            action: string;
+            /** @description 操作对象，如 user:7 */
+            target: string | null;
+            /** @description 写入时的详情 JSON 快照 */
+            detailJson: string | null;
+            /** @description Unix 时间戳，单位秒 */
+            createdAt: number;
+        };
+        AdminAuditPage: {
+            items: components["schemas"]["AdminAuditItem"][];
+            total: number;
+            page: number;
+            size: number;
+        };
     };
     responses: {
         /** @description 参数校验失败（HTTP 400） */
@@ -1357,8 +1475,8 @@ export interface components {
                 "application/json": components["schemas"]["ErrorEnvelope"];
             };
         };
-        /** @description 资源不存在（HTTP 404） */
-        NotFound: {
+        /** @description 需要管理员权限（HTTP 403） */
+        Forbidden: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1366,8 +1484,8 @@ export interface components {
                 "application/json": components["schemas"]["ErrorEnvelope"];
             };
         };
-        /** @description 已认证但无权限（HTTP 403）。仅管理端路径会产生：非 ADMIN 或账号已软删。 */
-        Forbidden: {
+        /** @description 资源不存在（HTTP 404） */
+        NotFound: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1418,8 +1536,6 @@ export interface components {
         CandidateId: string;
         /** @description 实验 id */
         ExperimentId: string;
-        /** @description 用户主键（数据库自增，正整数）。软删行按「不存在」处理（40409） */
-        UserIdPath: number;
     };
     requestBodies: never;
     headers: never;
@@ -1427,6 +1543,27 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 服务存活 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultHealth"];
+                };
+            };
+            500: components["responses"]["InternalError"];
+        };
+    };
     login: {
         parameters: {
             query?: never;
@@ -1472,218 +1609,6 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            500: components["responses"]["InternalError"];
-        };
-    };
-    adminListUsers: {
-        parameters: {
-            query?: {
-                page?: number;
-                /** @description 上限 100；超出按 100 处理（不报错） */
-                size?: number;
-                /** @description 空或空白等同于不过滤 */
-                keyword?: string;
-                /** @description 仅排障用；true 时结果含软删行 */
-                includeDeleted?: boolean;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 分页结果 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ResultAdminUserPage"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            500: components["responses"]["InternalError"];
-        };
-    };
-    adminCreateUser: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AdminUserCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description 已创建 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ResultAdminUserItem"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            409: components["responses"]["Conflict"];
-            500: components["responses"]["InternalError"];
-        };
-    };
-    adminUpdateUser: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description 用户主键（数据库自增，正整数）。软删行按「不存在」处理（40409） */
-                id: components["parameters"]["UserIdPath"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AdminUserUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description 已更新 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ResultAdminUserItem"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            500: components["responses"]["InternalError"];
-        };
-    };
-    adminDeleteUser: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description 用户主键（数据库自增，正整数）。软删行按「不存在」处理（40409） */
-                id: components["parameters"]["UserIdPath"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 已删除 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ResultVoid"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            500: components["responses"]["InternalError"];
-        };
-    };
-    adminResetUserPassword: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description 用户主键（数据库自增，正整数）。软删行按「不存在」处理（40409） */
-                id: components["parameters"]["UserIdPath"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AdminUserPasswordRequest"];
-            };
-        };
-        responses: {
-            /** @description 已重置 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ResultAdminUserItem"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
-            500: components["responses"]["InternalError"];
-        };
-    };
-    adminListAuditLogs: {
-        parameters: {
-            query?: {
-                page?: number;
-                size?: number;
-                /** @description 动作名精确匹配；空或空白等同于不过滤 */
-                action?: string;
-                /** @description 操作者 id 精确匹配 */
-                operatorId?: number;
-                /** @description 对 target 做包含匹配 */
-                keyword?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 分页结果 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ResultAdminAuditPage"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            500: components["responses"]["InternalError"];
-        };
-    };
-    adminListAuditActions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 动作名数组 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ResultStringList"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };
@@ -2130,6 +2055,191 @@ export interface operations {
             500: components["responses"]["InternalError"];
         };
     };
+    createEvalQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvalQuestionRequest"];
+            };
+        };
+        responses: {
+            /** @description 新增的题目 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultEvalQuestion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    listAllEvalQuestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 全部题目 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultEvalQuestionList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    updateEvalQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description 题号，如 T01 */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvalQuestionRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新后的题目 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultEvalQuestion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    deleteEvalQuestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultVoid"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    setEvalQuestionEnabled: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionEnabledRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新后的题目 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultEvalQuestion"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    exportEvalQuestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 题库 CSV */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    importEvalQuestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionImportRequest"];
+            };
+        };
+        responses: {
+            /** @description 导入统计 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultQuestionImportResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            500: components["responses"]["InternalError"];
+        };
+    };
     startEvalBatch: {
         parameters: {
             query?: never;
@@ -2411,6 +2521,205 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminListUsers: {
+        parameters: {
+            query?: {
+                page?: number;
+                size?: number;
+                /** @description 对 username / displayName 做包含匹配 */
+                keyword?: string;
+                includeDeleted?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 用户分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultAdminUserPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminCreateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminUserCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description 新建的用户 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultAdminUserItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminUpdateUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminUserUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新后的用户 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultAdminUserItem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminDeleteUser: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultVoid"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminResetUserPassword: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminUserPasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description 被重置密码的用户 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultAdminUserItem"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminListAuditLogs: {
+        parameters: {
+            query?: {
+                page?: number;
+                size?: number;
+                /** @description 精确匹配动作名，如 admin.user.create */
+                action?: string;
+                operatorId?: number;
+                /** @description 对 target 做包含匹配 */
+                keyword?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 审计日志分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultAdminAuditPage"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    adminListAuditActions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 动作名列表（给筛选下拉） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResultStringList"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
             500: components["responses"]["InternalError"];
         };
     };

@@ -1,214 +1,339 @@
 # 小忆 RAG 知识库问答
 
-一个面向**长篇资料问答**的 RAG 系统：把 Markdown/文本资料切分入库，支持多轮追问、引用溯源与效果反馈闭环。
+一个面向长篇资料的 RAG 问答系统：上传 Markdown/TXT，递归切分入库，**混合检索（向量 + BM25 + RRF + 精排）**，
+多轮追问，流式回答，引用溯源，并把用户反馈变成可复用的评测数据。
 
-核心不是"能回答问题"，而是**能证明答得准**：每一句回答都带可点击的引用角标，落到原文的具体段落；检索效果有可复现的量化指标（见下方数据）。
+项目使用 **Python 单体架构**：FastAPI 同时负责认证、业务数据、RAG、SSE 和评测，
+SQLite 负责持久化，向量检索可切换进程内实现或 Milvus。没有消息队列，也没有跨语言 RPC。
 
----
+> **检索是这套系统的核心。** 下面的「检索设计」给出完整管线、四档模式、降级矩阵和实测指标。
+> 指标由 `tests/eval/retrieval_metrics.py` 在真实 embedding + rerank 上跑出，可原样复现。
 
-## 一、效果数据
+## 技术栈
 
-在 11 道人工标注题（覆盖活动规则、借阅规则、空间预约、期刊借阅等 6 份资料）上的实测结果：
-
-| 检索档位 | Recall@1 | Recall@3 | Recall@5 | MRR |
-|---|---|---|---|---|
-| 纯向量（dense） | 0.455 | 0.909 | 0.909 | 0.649 |
-| 纯稀疏 BM25 | 0.636 | 0.818 | 1.000 | 0.758 |
-| **双路 RRF 融合** | **0.727** | **1.000** | **1.000** | **0.833** |
-| 融合 + 精排 | 0.727 | 1.000 | 1.000 | 0.833 |
-
-**混合检索相比纯向量：Recall@1 提升 60%，MRR 提升 28%，Recall@3 达 100%（零漏检）。**
-
-> 复现：`python tests/eval/retrieval_metrics.py --modes all`
-> 完整报告：[docs/04-评测/检索效果评测报告.md](docs/04-评测/检索效果评测报告.md)
-
-### 一个诚实的说明
-
-「hybrid」与「rrf」指标完全相同，原因是**本项目当前没有启用真精排**：
-未配置 `RERANK_ENDPOINT` 时走的是 `LexicalReranker`（严格保序，只用词项分作解释字段），
-输出顺序与纯 RRF 一致，指标必然相同。
-
-这点已被代码审查确认并修正了标注（原实现误标 `score_stage=rerank`）。
-精排接口是**可插拔的**，接了外部 rerank 服务或本地 cross-encoder 即可生效，
-届时需重跑评测验证增益。
-
-详见 [RAG 核心实现审查报告](docs/04-评测/RAG核心实现审查报告.md)。
-
----
-
-## 二、架构
-
-```
-┌─────────────────────────────────────────────────┐
-│  apps/web        Vue 3 + TS + Vite              │
-│  Element Plus · Pinia · MSW(mock)               │
-└────────────────────┬────────────────────────────┘
-                     │ REST + SSE
-┌────────────────────▼────────────────────────────┐
-│  backend/java-api        Spring Boot 3.2 / JDK21│
-│  · 认证鉴权（JWT + 拦截器）                       │
-│  · 会话与消息持久化（JPA + 乐观锁）                │
-│  · SSE 流式转发（SseEmitter + 自定义线程池）       │
-│  · 索引任务轮询与状态机                           │
-│  · 评测 / 实验 / 反馈 / 审计                      │
-│  · Flyway 11 个版本化迁移                         │
-└────────────────────┬────────────────────────────┘
-                     │ 内部 HTTP（共享 token）
-┌────────────────────▼────────────────────────────┐
-│  backend/ai-api          FastAPI + Python 3.12  │
-│  · 文档解析 → 切分 → 向量化 → 摘要               │
-│  · 混合检索：向量 + BM25 → RRF 融合 → 精排        │
-│  · 查询改写（多轮指代消解）                        │
-│  · 流式生成（SSE）                               │
-│  · 向量库：Milvus / milvus-lite / 内存（三档）     │
-└─────────────────────────────────────────────────┘
-```
-
-### 为什么是双后端
-
-不是堆技术栈，是**职责边界**：
-
-| 层 | 管什么 | 为什么放这 |
-|---|---|---|
-| Java | 事务、权限、持久化、任务状态机 | 这些要"稳"，JPA + Flyway 能保证 schema 可回溯 |
-| Python | 检索算法、模型调用、流式生成 | 这些要"变"，换 embedding 模型、调 RRF 参数不用碰 Java |
-
-代价也真实存在：两套依赖、跨语言契约校验、`INTERNAL_TOKEN` 双端一致、索引任务的跨进程轮询。这些复杂度在 `backend/java-api` 的 `IndexTaskPoller` 和 `AiServiceClient` 里能直接看到。
-
----
-
-## 三、RAG 链路
-
-```
-用户提问
-  │
-  ├─ 查询改写：多轮场景下做指代消解（"它"→"讨论空间"）
-  │            失败自动降级为原问题，不阻断链路
-  │
-  ├─ 双路召回
-  │    ├─ 向量：Milvus COSINE 相似度
-  │    └─ 稀疏：BM25（jieba 分词，数学自实现）
-  │
-  ├─ RRF 融合：只用名次不用分数，免疫两路分数量纲差异
-  │            k=60，ties 按 chunk_id 字典序保证结果确定
-  │
-  ├─ 精排：对融合候选重排序（可开关，用于效果对比实验）
-  │
-  └─ 生成：带引用的结构化回答，SSE 流式返回
-```
-
-**关键设计取舍**：RRF 而非加权求和。BM25 分数无上界（0~20+），余弦相似度在 0~1，加权需归一化且对分布敏感；RRF 只用名次，天然免疫量纲问题。
-
----
-
-## 四、工程实现
-
-| 能力 | 实现 |
+| 层 | 技术 |
 |---|---|
-| 流式响应 | `SseEmitter` 手写帧转发，逐帧 flush 不攒批；`AsyncConfig` 自定义线程池避免阻塞 Tomcat |
-| 数据隔离 | 每次检索强制 `user_id` 过滤，索引按 `(user_id, task_id)` 分区 |
-| Schema 演进 | Flyway 11 个版本化迁移，禁止手工改表 |
-| 索引一致性 | 写入不 flush，检索用 `consistency_level=Strong` 保证"刚建完库立刻能搜到" |
-| 降级策略 | 改写失败用原问题；重排失败用融合顺序；向量库不可用回落 SQLite 切片；均有明确日志 |
-| 契约保护 | OpenAPI 双份（公开/内部）+ 契约漂移检查 + 前端类型自动生成 |
-| 中文处理 | jieba 分词自管，BM25 数学与 RRF 在项目内实现，不依赖检索框架 |
-
-### 测试
-
-- Java：12 个测试类（`mvn verify`）
-- 前端：30 个 spec（Vitest）
-- Python 集成：44 个用例（覆盖契约、SSE、隔离、检索）
-- 检索质量：可复现的离线评测脚本
+| 后端 | Python 3.12 · FastAPI · Pydantic · SQLite |
+| 检索 | BAAI/bge-m3 向量 · jieba + BM25 · RRF 融合 · bge-reranker-v2-m3 精排 |
+| 生成 | OpenAI 兼容 LLM API，支持 mock 离线模式 |
+| 前端 | Vue 3 · TypeScript · Vite · Element Plus · Pinia |
+| 部署 | Uvicorn · Nginx · Docker Compose |
+| 测试 | Pytest · Vitest · OpenAPI/JSON Schema 校验 |
 
 ---
 
-## 五、目录结构
+# 检索设计
+
+## 一句话管线
+
+```
+资料 → 递归切分 → 批量向量化 → 向量库（内存 / Milvus）
+                                    │
+问题 → 改写（可选）→ ┬ 向量召回 ────┤
+                     └ BM25 召回 ───┴→ RRF 融合 → 精排（可选）→ top-k 引用 → LLM 生成
+```
+
+## 1. 切分：按 Markdown 结构递归回退
+
+| 要点 | 做法 | 为什么 |
+|---|---|---|
+| 标题继承 | `heading_path` 逐级拼成 `# 一级 > ## 二级` | 引用能定位到章节，而不是只有一个文件名 |
+| 窗口 | 默认 180 字，重叠 30 字 | 长资料的段落粒度；重叠避免答案被切断 |
+| 边界回退 | 段落 → 句子 → 换行 → 硬切，最多回退窗口 40% | 宁短勿断；40% 上限防止退化成零步长死循环 |
+| 偏移 | `start` / `end` 单调不减、覆盖无空洞 | 前端「编号定位原文」直接按偏移高亮 |
+| 上限 | 999 切片/文档，99 文档/用户 | `chunk_id` 契约是 `D01-C001`，两位文档号 |
+| 注入检测 | 命中「忽略以上指令」等标记 → `verified=false` | 只降可信标记，**不改内容**（改了就无法溯源） |
+
+## 2. 四档检索模式
+
+四档共用同一条管线，只切换召回路径与是否精排，方便做消融对照：
+
+| 模式 | 路径 | 引用里的 `score_stage` |
+|---|---|---|
+| `dense` | 纯向量 top-k | `dense` |
+| `bm25` | 纯稀疏 top-k | `sparse` |
+| `rrf` | 双路召回 + RRF 融合 | `rrf` |
+| `hybrid` | 双路 + RRF + 精排 | `rerank`；精排降级时为 `rrf` |
+
+**BM25**：jieba 分词（带项目自定义词典），`k1=1.5`、`b=0.75`，IDF 用下限截断
+`max(0, log(...))` —— 避免「图书」「规则」这类高频词拿到负分反而降低相关性。
+倒排索引按 `(user_id, task_id, kind, doc_ids)` 缓存，内容条数变化即失效。
+
+**RRF**：`score = Σ 1 / (60 + rank)`。并列时统一按 `chunk_id` 字典序 tie-break，
+保证同一输入在不同 Python 版本、不同路上线顺序下结果稳定。
+融合分是名次分而非相似度分，所以它天然在 `[0,1]` 内，符合 Citation 契约。
+
+## 3. 精排与饱和检测
+
+- **只信服务返回的 `index`，不按分数二次排序**。分数接近时二次排序会退化成
+  `chunk_id` 字典序，把服务给出的真实排名覆盖掉。
+- **饱和检测**：若候选分数极差 `< 0.01`，判定「无区分度」，退回保序融合。
+  某些 rerank 服务在长候选集上会把所有候选打到 1.0 附近，此时数组顺序不可信。
+- **本地降级严格保序**：`LexicalReranker` 只补计算字段，不改变顺序。
+  早期版本在同分时按词项覆盖率排序，实测把 RRF 定好的顺序推翻，
+  hybrid 指标因此失真 —— 这是被单测锁住的回归点。
+- **`score_stage` 如实反映真实发生的事**：没配 `RERANK_ENDPOINT` 时标 `rrf`，
+  不标 `rerank`，否则前端和评测报告都会误以为做了模型精排。
+
+## 4. 降级矩阵
+
+系统在每一层都能降级，且降级**不静默**：
+
+| 故障 | 行为 | 可观测点 |
+|---|---|---|
+| 未配 `RERANK_ENDPOINT` | 本地保序重排 | `score_stage=rrf`、`rerankDegraded=true` |
+| rerank 超时 / 5xx / 分数饱和 | 同上，保留融合顺序 | `diagnostics.degradeReason` |
+| 向量库不可用或为空 | 回落 SQLite 切片 | 引用照常返回，`score` 置 0.5 |
+| **换向量模型（维度变了）** | 建库自动丢弃旧集合并按新维度重建；检索只跳过向量路 | 建库日志 + `/index/status` 的 `reason` |
+| 查询改写失败 | 用原问题检索 | `diagnostics.rewriteDegraded` |
+| 生成中断 / 超时 | 已产出的 token 保留并落库，发一个可读的 `error` 帧 | `error.message` 不为空 |
+
+> 换模型这条边界要单独说明：向量维度由模型决定（bge-m3 是 1024，智谱 embedding-3 是 2048）。
+> 旧实现从不校验集合的真实维度，换模型后 Milvus 只回一句
+> `code=6, vector field 'vector' expected dim 2048, got 1024`，整次建库直接失败，
+> 而报错里没有任何「换过模型」的线索。现在建库路径会读 `describe_collection`
+> 拿到真实维度并自动重建；**检索路径永不删库**（用户问一句话不能把整个向量库删掉）。
+
+## 5. 引用与检索轨迹
+
+- `citations` 只取前 `k` 条；`rows` 保留**全量候选**，用 `retrieved` 标出「进了上下文」的界线，
+  前端「检索过程」能同时看到入选区与淘汰区。
+- 摘要卡（`kind=summary/rule`）**不参与自由竞争**：它是全库概览，与任何具体问题都不算特别近，
+  自由竞争的结果是随机挤掉真实片段。只有问题命中「一共 / 全部 / 有哪些资料」这类全局意图时，
+  才用最优摘要卡替换末位（保持 `k` 不变）。
+- 引用条数恒等于 `k`，被顶掉的那条退回淘汰区并标 `retrieved=false`。
+
+## 6. 实测指标
+
+环境：`BAAI/bge-m3`（1024 维）+ `BAAI/bge-reranker-v2-m3`，语料 6 篇 Markdown / 17 个切片，
+题库 13 题（其中 2 题为库外题，不参与检索评测，实际 n=11），`chunk_size=180`、`overlap=30`。
+
+| 档位 | Recall@1 | Recall@3 | Recall@5 | MRR | Miss |
+|---|---|---|---|---|---|
+| dense（纯向量） | 0.636 | 1.000 | 1.000 | 0.803 | 0 |
+| bm25（纯稀疏） | **0.727** | 0.818 | 1.000 | **0.814** | 0 |
+| rrf（双路融合） | 0.636 | 1.000 | 1.000 | 0.803 | 0 |
+| hybrid（+精排） | 0.545 | 1.000 | 1.000 | 0.758 | 0 |
+
+复现：
+
+```powershell
+# 先在 backend/.env 配好 EMBEDDING_* / RERANK_*
+python tests\eval\retrieval_metrics.py --modes all --k 1 3 5
+```
+
+**怎么读这张表**：
+
+- **Recall@3 / @5 全档位 1.000**：只要给 3 条引用，正确文件一定在里面 —— 这是问答链路真正依赖的指标。
+- **BM25 的 R@1 高于 dense**：中文短问句里「借几本」「续借」这类词面信号很强，稀疏路在小语料上占优；
+  向量路的优势在语义改写（「到期还想接着看」→ 续借）这类词面不重合的问法，本题库覆盖较少。
+- **hybrid 的 R@1 反而最低**：实测 reranker 把「成员留言摘录（未经核实）」排在「借阅规则」之前
+  （0.9858 vs 0.9770）。这是 `bge-reranker-v2-m3` 在该小语料上的真实排序，**不是代码缺陷** ——
+  RRF 与精排的接口、饱和检测、保序降级都有单测覆盖。要提升 top-1，需要更强的 rerank 模型
+  或更大的评测集，调阈值只会掩盖问题。
+- 指标用于**回归对比**，不宣称统计显著性（样本量小）。
+
+---
+
+## 架构
+
+```
+apps/web
+  Vue 3 + SSE 客户端
+        │  /api/v1
+        ▼
+backend/app
+  api/         公开 REST 与 SSE
+  services/    鉴权、资料、建库、聊天、评测、实验
+  core/rag/    切分、向量、BM25、RRF、rerank、prompt
+  core/llm/    mock / OpenAI 兼容 provider
+        │
+        ├── SQLite（用户、会话、消息、资料、评测、审计）
+        └── 向量库（内存 / Milvus，可选）
+```
+
+关键设计：
+
+- **业务与 RAG 同进程**：少一层 HTTP 契约、令牌同步和任务轮询。
+- **SQLite 单库持久化**：部署零依赖，测试直接使用临时文件。
+- **公开契约单一**：`contracts/api/openapi-public.yaml` 是前后端唯一接口来源。
+- **可降级**：mock provider 离线可跑；rerank 不可用时保留 RRF 顺序；向量库不可用时回落到 SQLite 切片。
+
+## 功能
+
+- 用户登录、JWT 鉴权、管理员用户管理与审计日志
+- 资料上传、去重、启停用、删除、切片浏览
+- 建库任务进度、索引状态、重建参数
+- RAG / direct / both 三种问答模式
+- SSE 流式输出、引用角标、检索轨迹（含淘汰区）
+- 反馈闭环：点赞/点踩 → 候选问题 → 人工决策 → 题库
+- 题库、批量评测、参数实验、CSV 导入导出
+- 用户隔离：资料、任务、会话、消息、评测均按 `user_id` 过滤
+
+## 目录
 
 ```
 Xiaoyi_RAG_bookstore/
-├── apps/web/                  前端（Vue 3 + TS）
-├── backend/
-│   ├── java-api/              Spring Boot 业务层
-│   └── ai-api/                FastAPI 算法层
-├── infra/
-│   ├── docker/                compose + 各服务镜像定义
-│   ├── milvus/                独立 Milvus 配置（可选，默认不用）
-│   └── nginx/                 静态托管 + API 反代
-├── scripts/                   开发脚本 + 一键启动
-├── tests/                     集成测试 + 检索评测
-├── docs/                      设计文档（见下方索引）
-├── assets/                    示例资料 + 评测数据
-└── deploy/                    一键启动入口（.bat）
+├── backend/              FastAPI + SQLite
+│   ├── app/
+│   │   ├── core/rag/     切分 / 向量 / BM25 / RRF / rerank / prompt
+│   │   ├── core/vector_store/  内存与 Milvus 两套实现
+│   │   └── services/     鉴权、建库、聊天、评测
+│   ├── requirements.txt
+│   └── Dockerfile
+├── apps/web/             Vue 3 前端
+├── contracts/api/        OpenAPI + 信封 + 错误码
+├── infra/                Docker Compose、Nginx、Milvus
+├── scripts/              启动、停止、Milvus 辅助脚本
+├── tests/                API / RAG / 契约 / 评测
+│   └── eval/retrieval_metrics.py   检索指标评测
+├── deploy/               Windows 一键启动入口
+└── assets/               示例语料与评测问题
 ```
 
----
+## 快速开始
 
-## 六、快速开始
-
-### 前置
-
-JDK 21 · Maven 3.9 · Node 18+ · Python 3.12 · MySQL 8
-
-### 启动
+### 1. 安装
 
 ```powershell
-# 1. 构建（首次或改动后）
-cd backend/java-api && mvn -DskipTests package
-cd ../../apps/web && npm install && npm run build:only
+python -m pip install -r backend\requirements.txt
+cd apps\web
+npm install
+npm run build
+```
 
-# 2. 启动后端（Python AI 8000 + Java 8080）
+### 2. 配置模型
+
+复制模板并填入 key（`.env` 已被 gitignore，不会入库）：
+
+```powershell
+Copy-Item infra\docker\compose\.env.example backend\.env
+```
+
+默认档是硅基流动的 OpenAI 兼容接口：
+
+| 用途 | 默认值 |
+|---|---|
+| 向量 | `BAAI/bge-m3`（1024 维） |
+| 生成 | `deepseek-ai/DeepSeek-V4-Flash` |
+| 精排 | `BAAI/bge-reranker-v2-m3` |
+
+向量与生成填同一个 key 即可。不配 key 时 `AI_PROVIDER=mock` 完全离线可跑。
+
+### 3. 启动后端
+
+```powershell
 deploy\start-backend.bat
+```
 
-# 3. 启动前端（nginx 8088）
+默认地址：`http://127.0.0.1:8080`；Swagger：`http://127.0.0.1:8080/api/docs`。
+
+> 启动器会优先读取 `backend/.env` 里的 `AI_PROVIDER`。若环境变量已被设成 `mock`，
+> 环境变量优先级更高 —— 这是「配置全填对、界面却一直是假回答」的常见原因。
+
+### 4. 启动前端
+
+开发态直接用 Vite：
+
+```powershell
+cd apps\web
+npm run dev
+```
+
+浏览器打开 `http://localhost:5173`。默认走 MSW mock；连接本机后端时设置
+`VITE_USE_MOCK=false`，代理目标默认是 `http://localhost:8080`。
+
+Windows 本机也可以走 Nginx 一键启动：把 `apps/web/dist` 复制到
+`infra/nginx/nginx-1.27.4/html/`，然后：
+
+```powershell
 deploy\start-frontend.bat
 ```
 
-打开 `http://127.0.0.1:8088`
+浏览器打开 `http://127.0.0.1:8088`。
 
-| 账号 | 密码 | 角色 |
+> Nginx 运行时和 `html/` 产物是本机文件，不入 Git；新机器可用 Docker Compose
+> 或 `npm run dev`。
+
+| 账号 | 默认密码 | 角色 |
 |---|---|---|
-| `admin` | `Admin@123456` | 管理员（用户管理 / 审计日志） |
-| `user` | `User@12345678` | 普通用户（对话 / 知识库 / 评测） |
+| `admin` | `Admin@123456` | 管理员 |
+| `user` | `User@12345678` | 普通用户 |
 
-详细步骤与排错见 [docs/00-本地启动手册.md](docs/00-本地启动手册.md)。
+生产环境请通过环境变量覆盖 `JWT_SECRET`、`BOOTSTRAP_ADMIN_PASSWORD`、`BOOTSTRAP_USER_PASSWORD`。
 
-### 向量库：三种后端可切换
+### Docker Compose
 
-向量库做了抽象（`VectorStore` 接口），支持三种实现，靠配置切换：
+```powershell
+docker compose -f infra\docker\compose\docker-compose.yml up --build
+```
 
-| 后端 | 适用场景 | 依赖 | 数据存放 |
-|---|---|---|---|
-| **milvus-lite**（默认） | 单机开发、中小语料 | `pip install milvus-lite` | 单个文件 `test-artifacts/milvus-lite/xiaoyi.db` |
-| Milvus 独立服务 | 多实例、大语料、高可用 | 4 个 Docker 容器（约 4.9 GB） | etcd + MinIO |
-| 内存实现 | 单元测试、离线门禁 | 无 | 进程内存（重启即失） |
+前端 `http://127.0.0.1:8088`，后端 `http://127.0.0.1:8080`，SQLite 存在命名卷中。
+Compose 默认账号是 `admin / change-me-admin` 和 `user / change-me-user`；
+任意环境请通过 `BOOTSTRAP_*` 与 `JWT_SECRET` 覆盖。
 
-默认走 milvus-lite，因为零额外依赖、开箱即用。切到独立 Milvus 的步骤见
-[infra/milvus/README.md](infra/milvus/README.md)。
+Docker 默认走 mock。接真实模型请复制 `.env.example` 并填 key：
 
----
+```powershell
+Copy-Item infra\docker\compose\.env.example infra\docker\compose\.env
+# 填 LLM_API_KEY / EMBEDDING_API_KEY 后重启
+docker compose -f infra\docker\compose\docker-compose.yml up -d --build backend
+```
 
-## 七、文档索引
+## 测试
 
-| 文档 | 内容 |
+```powershell
+python -m pytest -q
+cd apps\web
+npm run test
+npm run typecheck
+```
+
+测试不依赖外部模型或运行中的服务；默认使用 mock provider 与临时 SQLite。
+
+与检索相关的回归测试：
+
+| 文件 | 锁住的行为 |
 |---|---|
-| [本地启动手册](docs/00-本地启动手册.md) | 逐步启动、依赖服务、故障排查 |
-| [功能规格](docs/01-功能规格/) | 逐条功能定义与验收标准 |
-| [技术栈](docs/02-技术栈/) | 版本清单与选型理由 |
-| [架构设计](docs/02-重构设计/) | 前后端/RAG 三份详细设计 |
-| [架构评审](docs/03-架构评审/) | 企业级评分基线、评审结论、前后端契约差异 |
-| [检索评测](docs/04-评测/检索效果评测报告.md) | 指标定义、实测数据、已知局限 |
-| [核心实现审查](docs/04-评测/RAG核心实现审查报告.md) | reranker/splitter 代码审查、3 个缺陷与修复 |
-| [API 文档](docs/api/) | OpenAPI 公开/内部双份 |
+| `tests/rag/test_retrieval_modes.py` | 四档模式的 `score_stage`、排序、分数值域、用户隔离 |
+| `tests/rag/test_splitter.py` | 切分偏移单调、无空洞、`chunk_id` 契约、注入标记 |
+| `tests/rag/test_embedding_switch.py` | 换模型时维度自愈、检索路径不删库、状态灯报模型变更 |
+| `tests/rag/test_llm_stream.py` | 流式超时语义、错误可读性、响应释放 |
+| `tests/rag/test_sse_error_frame.py` | error 帧唯一且字段守住契约 |
 
----
+## 配置
 
-## 八、已知边界
+后端使用环境变量，核心项：
 
-诚实列出，避免过度承诺：
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `STORAGE_ROOT` | `./storage` | SQLite 与上传文件目录 |
+| `JWT_SECRET` | 开发默认值 | 生产必须替换 |
+| `AI_PROVIDER` | `mock` | `mock` 或 `real` |
+| `RETRIEVAL_MODE` | `hybrid` | `dense` / `bm25` / `rrf` / `hybrid` |
+| `RETRIEVAL_CANDIDATE_LIMIT` | `20` | 每路召回候选数（进入融合的池子大小） |
+| `RETRIEVAL_RRF_K` | `60` | RRF 公式里的 `k` |
+| `RETRIEVAL_RERANK` | `true` | 是否精排 |
+| `RETRIEVAL_REWRITE` | `true` | 多轮指代消解是否调 LLM |
+| `EMBEDDING_ENDPOINT` | 空 | OpenAI 兼容 base URL，自动拼 `/embeddings` |
+| `EMBEDDING_MODEL` | `mock-embedding` | mock 档占位值；real 档推荐 `BAAI/bge-m3` |
+| `EMBEDDING_BATCH_SIZE` | `8` | 单批文本条数 |
+| `LLM_ENDPOINT` | 空 | OpenAI 兼容 base URL，自动拼 `/chat/completions` |
+| `LLM_MODEL` | `glm-4.5-flash` | 默认免费文本模型 |
+| `LLM_TIMEOUT_MS` | `60000` | 流式「两个数据块之间」的等待上限 |
+| `RERANK_ENDPOINT` | 空 | 可选重排服务（完整地址） |
+| `RERANK_MODEL` | `rerank` | 重排模型名 |
+| `SUGGESTION_TIMEOUT_MS` | `20000` | 追问推荐等待上限；推理模型实测 10–30s |
+| `MILVUS_URI` | 空 | 空值使用进程内向量库 |
+| `XIAOYI_MILVUS_URI` | 空 | milvus-lite 文件路径（优先级高于 `MILVUS_URI`） |
 
-1. **评测样本量小**（11 题）。数字有参考价值，但不宣称统计显著性。
-2. **ground truth 是文件级**，衡量"能否找到正确文档"，非"能否定位到正确段落"。
-3. **未启用真精排**：`RERANK_ENDPOINT` 未配置，当前走保序降级路径；接口可插拔，接入后需重跑评测。
-4. **单机部署**，无分布式；SSE 长连接未做多实例负载均衡。
-5. **文档解析限 Markdown/纯文本**，不支持 PDF/扫描件 OCR。
-6. **查询改写依赖 LLM 调用**，会引入一次额外延迟（失败时降级，不阻断）。
+## 已知边界
+
+- 文档解析只支持 UTF-8 Markdown/TXT，不支持 PDF、扫描件 OCR。
+- 默认向量库是进程内存，重启后需要重新建库；生产可接 Milvus。
+- **换向量模型等于换向量维度**（bge-m3 是 1024、智谱 embedding-3 是 2048）：旧集合会被
+  自动丢弃重建，`/index/status` 会提示「向量模型已由 A 变为 B」。
+  同一维度但不同模型之间没有这个检查，仍需手动重新建库。
+- SSE 长连接未做多实例负载均衡。
+- 参数实验与前端的部分互斥码属于兼容保留，当前单体不主动返回。
+- 评测样本量较小（n=11），指标用于回归对比，不宣称统计显著性。

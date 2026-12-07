@@ -1,7 +1,7 @@
 /**
  * 对外 API 契约模型（手写视图层）
  *
- * 契约唯一源头是 docs/api/openapi-public.yaml；`npm run gen:api` 生成
+ * 契约唯一源头是 contracts/api/openapi-public.yaml；`npm run gen:api` 生成
  * src/types/api.generated.ts（机器可读、含全部 schema 与 operation）。
  * 本文件是业务代码实际使用的视图模型：把契约里的 `string | number` 收窄成 string、
  * 把可空字段显式标成 `| null`、把枚举拍平成字符串字面量，便于组件消费。

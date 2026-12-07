@@ -10,7 +10,7 @@
 
 `evidence` 取自 `questions.csv` 的「证据文件」列，对应契约
 `EvalQuestion.required = [id, type, question, keywords, evidence]`
-（`docs/api/openapi-public.yaml:1884`）。
+（`contracts/api/openapi-public.yaml`）。
 
 **type 的中英差异（J5 必须处理）**：CSV 用中文 `单文档 / 跨文档 / 库外`，
 而契约 `EvalQuestion.type` 的 enum 是英文 `[single, cross, out]`

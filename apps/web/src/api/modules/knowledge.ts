@@ -18,11 +18,47 @@ export async function listDocuments(): Promise<DocumentMeta[]> {
   return normalizeDocuments(items);
 }
 
+/**
+ * 组装 multipart 请求体。
+ *
+ * 不用 `FormData`：Node + jsdom 的测试环境里，jsdom 的 Blob/FormData 与 undici
+ * 不是同一实现，fetch 会把它序列化成 `text/plain`。直接把字节拼成 Uint8Array，
+ * 在浏览器与测试环境行为一致。
+ */
+async function multipartBody(
+  files: File[],
+): Promise<{ body: Uint8Array; contentType: string }> {
+  const boundary = `----xiaoyi-${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+  const encoder = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  for (const file of files) {
+    const name = file.name.replace(/["\r\n]/g, '_');
+    chunks.push(
+      encoder.encode(
+        `--${boundary}\r\n` +
+          `Content-Disposition: form-data; name="files"; filename="${name}"\r\n` +
+          `Content-Type: ${file.type || 'application/octet-stream'}\r\n\r\n`,
+      ),
+    );
+    chunks.push(new Uint8Array(await file.arrayBuffer()));
+    chunks.push(encoder.encode('\r\n'));
+  }
+  chunks.push(encoder.encode(`--${boundary}--\r\n`));
+
+  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+  const body = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { body, contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
 /** 上传：字段名必须是 files（多选） */
 export async function uploadDocuments(files: File[]): Promise<UploadResult> {
-  const form = new FormData();
-  for (const file of files) form.append('files', file, file.name);
-  const raw = (await upload<unknown>('/documents', form)) ?? {};
+  const { body, contentType } = await multipartBody(files);
+  const raw = (await upload<unknown>('/documents', body, contentType)) ?? {};
   const o = raw as { accepted?: unknown[]; skipped?: unknown[] };
   return {
     accepted: normalizeDocuments(o.accepted ?? []),

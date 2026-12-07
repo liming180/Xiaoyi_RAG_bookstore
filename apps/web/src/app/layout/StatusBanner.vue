@@ -20,7 +20,13 @@ const tone = computed(() => (store.status === 'unavailable' ? 'error' : 'warn'))
 const text = computed(() => {
   if (store.degradedBySse) return 'AI 服务暂时降级，已切换为直接回答模式，回答可能不完整。';
   if (store.status === 'needs_rebuild') {
-    return '资料或分块设置已改变，重新建库后即可使用最新资料提问。';
+    // 具体原因由后端给出（资料变更 / 分块设置变更 / 向量模型已更换）。
+    // 全部情况都写死成「资料或分块设置已改变」会盖住「换过向量模型」这种
+    // 需要用户知道的关键信息，而它恰好是用户自己改配置造成的。
+    const reason = store.detail?.reason;
+    return reason
+      ? `${reason}；重新建库后即可使用最新资料提问。`
+      : '资料或分块设置已改变，重新建库后即可使用最新资料提问。';
   }
   return '知识库暂不可用，当前仅「直接答」模式可用。';
 });

@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ResultEnvelope",
-  "description": "小忆 RAG 问答系统统一响应信封。除 SSE 端点（POST /api/v1/chat/stream、POST /internal/v1/chat/stream）外，所有 HTTP 响应体——成功与失败——都必须符合本 schema。SSE 端点的每一帧 `data:` 行是独立 JSON，不受本 schema 约束。",
+  "description": "小忆 RAG 问答系统统一响应信封。除 SSE 端点（POST /api/v1/chat/stream）外，所有 HTTP 响应体——成功与失败——都必须符合本 schema。SSE 端点的每一帧 `data:` 行是独立 JSON，不受本 schema 约束。",
   "type": "object",
   "required": ["code", "message", "data", "timestamp"],
   "additionalProperties": false,
   "properties": {
     "code": {
       "type": "integer",
-      "description": "业务状态码。0 表示成功；非 0 表示失败，取值与含义见 docs/api/error-codes.md。"
+      "description": "业务状态码。0 表示成功；非 0 表示失败，取值与含义见 contracts/api/error-codes.md。"
     },
     "message": {
       "type": "string",

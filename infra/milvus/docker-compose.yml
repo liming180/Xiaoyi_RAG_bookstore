@@ -1,33 +1,18 @@
-# Milvus standalone（etcd + minio + milvus + attu）——本机适配版
+# 可选：Milvus standalone（etcd + minio + milvus + attu）。
 #
-# 来源：D:\网站UI设计\资料\deploy\docker-compose.yml（用户提供），本仓库内做了四处本机适配：
-#   1) 容器名去掉 hm- 前缀，改 xi-（避免与本机其它项目的容器撞名）；
-#   2) 网络名由 heima-net 改 xiaoyi-net，且用 name: 固定，避免被 compose 项目前缀改写；
-#   3) 端口全部可覆盖（MILVUS_PORT / MINIO_API_PORT / MINIO_CONSOLE_PORT / ATTU_PORT），
-#      与本仓库已有的 8080/8088 不冲突；
-#   4) 镜像 tag 与本机能拉到的保持一致（见文件末尾「镜像获取」）。
+# 默认后端使用进程内向量库，不需要本文件。只有需要持久化向量库、多实例共享
+# 或更大规模检索时才启动：
+#   cd infra/milvus
+#   copy user.yaml.example user.yaml
+#   docker compose up -d
 #
-# 与主栈的关系：这份文件是**独立**的，不挂在 deploy/docker-compose*.yml 下。
-# python-ai 用 MILVUS_URI=milvus:19530 连它，所以两边必须同网络：
-#   docker network connect xiaoyi-net deploy-python-ai-1
-# 或者起主栈时把这份文件也带上：
-#   docker compose -f deploy/milvus/docker-compose.yml -f deploy/docker-compose.localdb-prebuilt.yml up -d
+# 后端连接示例：
+#   MILVUS_URI=http://127.0.0.1:19530
+#   MILVUS_USER=root
+#   MILVUS_PASSWORD=...
 #
-# 启动：
-#   docker compose -f deploy/milvus/docker-compose.yml up -d
-# 查看：
-#   docker compose -f deploy/milvus/docker-compose.yml ps
-#   docker compose -f deploy/milvus/docker-compose.yml logs -f milvus
-# 停止（保留数据卷）：
-#   docker compose -f deploy/milvus/docker-compose.yml down
-#
-# 镜像获取（本机 Docker Hub 直连被阻断，逐个镜像站试过，记录在 tools/README.md）：
-#   quay.io/coreos/etcd:v3.5.13                       直连可拉
-#   milvusdb/milvus:v3.0.0                            dockerproxy.net/milvusdb/milvus:v3.0.0 再 tag
-#   minio/minio:RELEASE.2024-04-18T19-09-19Z          minio 官方仓库被墙，用
-#                                                     dockerproxy.net/bitnamilegacy/minio:2024.4.18 再 tag
-#   zilliz/attu:v3.0.0                                dockerproxy.net/zilliz/attu:v3.0.0 再 tag
-# 拉取脚本：tools/pull_milvus.ps1
+# 查看：docker compose ps / docker compose logs -f milvus
+# 停止（保留数据卷）：docker compose down
 
 services:
   etcd:
@@ -93,8 +78,8 @@ services:
       MINIO_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin2026}
       # 只影响「全新数据卷首次初始化」时 root 的初始密码；已有数据卷不会重置。
       # 镜像出厂默认是 "Milvus"（不是空串），这里显式给成项目密码，省掉一次改密码。
-      # 改了这里但数据卷已存在 → 不生效，需要走 tools/setup_milvus_auth.py --set-password。
-      # 不写默认值：密码只在 deploy/local-mysql.env（已 gitignore）里维护一份。
+      # 改了这里但数据卷已存在 → 不生效，需要走 scripts/setup_milvus_auth.py --set-password。
+      # 不写默认值：密码只在 infra/milvus/.env（已 gitignore）里维护一份。
       MILVUS_ROOT_PASSWORD: ${MILVUS_PASSWORD:-}
     command: milvus run standalone
     ports:
@@ -104,7 +89,7 @@ services:
       - milvus_data:/var/lib/milvus
       # user.yaml 里是智谱的 embedding / rerank 凭据，实际文件被 .gitignore 忽略，
       # 仓库里只留 user.yaml.example。首次使用先复制并填 key：
-      #   cp deploy/milvus/user.yaml.example deploy/milvus/user.yaml
+      #   copy user.yaml.example user.yaml
       - ./user.yaml:/milvus/configs/user.yaml:ro
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]

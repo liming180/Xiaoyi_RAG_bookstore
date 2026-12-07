@@ -39,7 +39,7 @@ $indexHtml = Join-Path $Ngx 'html\index.html'
 if (-not (Test-Path $indexHtml)) {
     Write-Host '[错误] 缺少前端产物 html\index.html' -ForegroundColor Red
     Write-Host '       构建并复制：' -ForegroundColor Yellow
-    Write-Host '         cd frontend && npm run build:only' -ForegroundColor Yellow
+    Write-Host '         cd apps\web && npm run build:only' -ForegroundColor Yellow
     Write-Host "         xcopy /E /I /Y apps\web\dist `"$Ngx\html`"" -ForegroundColor Yellow
     return 1
 }

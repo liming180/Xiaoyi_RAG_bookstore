@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 从 docs/api/openapi-public.yaml 生成 src/types/api.generated.ts。
+ * 从 contracts/api/openapi-public.yaml 生成 src/types/api.generated.ts。
  *
  * 契约唯一源头是 YAML（规格 §7.6），前端类型必须由它生成，禁止手改漂移。
  * 本轮 YAML 尚未产出时脚本优雅退出（退出码 0），不影响门禁；
@@ -13,8 +13,8 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, '..');
-const REPO_ROOT = resolve(ROOT, '..');
-const YAML = resolve(REPO_ROOT, 'docs', 'api', 'openapi-public.yaml');
+const REPO_ROOT = resolve(ROOT, '..', '..');
+const YAML = resolve(REPO_ROOT, 'contracts', 'api', 'openapi-public.yaml');
 const OUT = resolve(ROOT, 'src', 'types', 'api.generated.ts');
 
 if (!existsSync(YAML)) {
@@ -38,7 +38,7 @@ execFileSync(isWin ? 'npx.cmd' : 'npx', ['openapi-typescript', YAML, '-o', OUT],
 const banner = [
   '/* eslint-disable */',
   '/**',
-  ' * 本文件由 scripts/gen-api-types.mjs 从 docs/api/openapi-public.yaml 自动生成。',
+  ' * 本文件由 scripts/gen-api-types.mjs 从 contracts/api/openapi-public.yaml 自动生成。',
   ' * 请勿手改：契约变更请改 YAML 后重跑 npm run gen:api。',
   ' */',
   '',

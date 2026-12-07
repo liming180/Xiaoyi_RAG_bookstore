@@ -140,11 +140,41 @@ export async function del<T>(url: string, config?: AxiosRequestConfig): Promise<
   return res.data;
 }
 
-/** 文件上传：不手动设置 Content-Type，交给浏览器补 boundary */
-export async function upload<T>(url: string, form: FormData, config?: AxiosRequestConfig): Promise<T> {
-  const res = await http.post<T>(url, form, {
-    ...config,
-    headers: { ...config?.headers, 'Content-Type': undefined },
-  });
-  return res.data;
+/**
+ * 文件上传：不手动设置 Content-Type，交给浏览器补 boundary。
+ *
+ * 这里用 fetch 而不是 axios：Node + jsdom 的测试环境里，axios 的 XHR 适配器
+ * 会把 FormData 当字符串发送，boundary 丢失；fetch 直接透传 FormData，浏览器
+ * 与测试环境行为一致。错误语义仍与 axios 拦截器保持一致。
+ */
+export async function upload<T>(url: string, body: Uint8Array, contentType: string): Promise<T> {
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': contentType,
+  };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`${BASE_URL}${url}`, { method: 'POST', headers, body });
+  const payload = (await res.json().catch(() => null)) as Result<T> | null;
+
+  if (payload && typeof payload === 'object' && 'code' in payload) {
+    if (payload.code === 0) return payload.data;
+    if (res.status === 401) {
+      setToken(null);
+      setRoleRaw(null);
+      emit('auth:expired', undefined);
+    }
+    throw new ApiError(payload.code, payload.message || '请求失败', res.status, payload.data);
+  }
+
+  if (!res.ok) {
+    if (res.status === 401) {
+      setToken(null);
+      setRoleRaw(null);
+      emit('auth:expired', undefined);
+    }
+    throw new ApiError(res.status || -1, `HTTP ${res.status}`, res.status, null);
+  }
+  return payload as unknown as T;
 }

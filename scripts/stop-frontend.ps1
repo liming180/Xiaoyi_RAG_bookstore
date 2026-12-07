@@ -3,7 +3,7 @@
 #  双击 deploy\stop-frontend.bat 调起本脚本
 # ============================================================================
 
-$Ngx = Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) 'nginx-windows\nginx-1.27.4'
+$Ngx = Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) 'infra\nginx\nginx-1.27.4'
 $Port = 8088
 
 Write-Host ''

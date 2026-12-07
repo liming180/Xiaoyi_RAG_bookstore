@@ -2,7 +2,7 @@
 /**
  * 契约漂移检查：手写视图类型（src/types/api.d.ts）↔ 生成契约（src/types/api.generated.ts）。
  *
- * 背景：docs/api/openapi-public.yaml 是契约唯一源头，前端类型由 `npm run gen:api` 生成。
+ * 背景：contracts/api/openapi-public.yaml 是契约唯一源头，前端类型由 `npm run gen:api` 生成。
  * 业务代码仍用 api.d.ts 里的手写视图模型（把 EntityId 收窄成 string、把可空字段显式标出），
  * 于是存在「生成契约改了、手写视图没跟」的漂移风险。本脚本把这件事变成门禁：
  *
@@ -28,6 +28,9 @@ const PAIRS = [
   ['UserInfo', 'UserInfo'],
   ['AdminUserItem', 'AdminUserItem'],
   ['AdminUserPage', 'AdminUserPage'],
+  ['AdminUserCreateRequest', 'AdminUserCreateRequest'],
+  ['AdminUserUpdateRequest', 'AdminUserUpdateRequest'],
+  ['AdminUserPasswordRequest', 'AdminUserPasswordRequest'],
   ['AdminAuditItem', 'AdminAuditItem'],
   ['AdminAuditPage', 'AdminAuditPage'],
   ['Conversation', 'Conversation'],
@@ -69,11 +72,6 @@ const VIEW_ONLY_FIELDS = {
   Message: [],
   IndexStatus: [],
   IndexTask: [],
-  // 既有差异（非本次改动引入）：题库的启停与来源在契约 schema 里没有落，
-  // 但前端视图层需要它们来渲染题型开关与「反馈候选转正」的标记。
-  // 登记为「视图补充」而不是悄悄放过：将来契约补齐这两个字段时，
-  // 这里要同步删掉，否则会掩盖真正的反向漂移。
-  EvalQuestion: ['enabled', 'source'],
   EvalBatchRequest: ['types', 'limit', 'sample'],
 };
 
